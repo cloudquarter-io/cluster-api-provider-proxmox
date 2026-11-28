@@ -119,7 +119,7 @@ func selectNode(
 		// Two control planes on one node fail together, and Proxmox HA negative
 		// resource affinity would live-migrate one of them, the serving one
 		// included, as soon as the new one is registered.
-		if requestedMemory >= free[0].AvailableMemory {
+		if requestedMemory > free[0].AvailableMemory {
 			return "", NoFreeNodeError{
 				node:      free[0].Name,
 				available: free[0].AvailableMemory,

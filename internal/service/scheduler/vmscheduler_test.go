@@ -204,6 +204,14 @@ func TestSelectNodeControlPlaneNeverSharesANode(t *testing.T) {
 		require.Empty(t, node)
 	})
 
+	t.Run("a free node with exactly the room asked for: placed there", func(t *testing.T) {
+		client := fakeResourceClient{"pve1": miBytes(4), "pve2": miBytes(requestMiB), "pve3": miBytes(4)}
+
+		node, err := selectNode(context.Background(), client, machine, at("pve1", "pve3"), allowedNodes, &infrav1.SchedulerHints{}, true)
+		require.NoError(t, err)
+		require.Equal(t, "pve2", node)
+	})
+
 	t.Run("several free nodes: the one with the most memory", func(t *testing.T) {
 		client := fakeResourceClient{"pve1": miBytes(40), "pve2": miBytes(10), "pve3": miBytes(12)}
 
