@@ -95,14 +95,6 @@ func selectNode(
 	sort.Sort(byMemory)
 
 	requestedMemory := uint64(ptr.Deref(machine.Spec.MemoryMiB, 0)) * 1024 * 1024 // convert to bytes
-	if requestedMemory > byMemory[0].AvailableMemory {
-		// no more space on the node with the highest amount of available memory
-		return "", InsufficientMemoryError{
-			node:      byMemory[0].Name,
-			available: byMemory[0].AvailableMemory,
-			requested: requestedMemory,
-		}
-	}
 
 	// count the existing vms per node
 	nodeCounter := make(map[string]int)
@@ -136,6 +128,14 @@ func selectNode(
 		}
 		decision = free[0].Name
 	} else {
+		if requestedMemory > byMemory[0].AvailableMemory {
+			// no more space on the node with the highest amount of available memory
+			return "", InsufficientMemoryError{
+				node:      byMemory[0].Name,
+				available: byMemory[0].AvailableMemory,
+				requested: requestedMemory,
+			}
+		}
 		decision = byMemory[0].Name
 		for _, info := range byReplicas {
 			// distribute round-robin when memory allows it
@@ -161,9 +161,8 @@ func selectNode(
 
 // onEndpoint keeps the locations on the Proxmox cluster the zone reaches:
 // node names repeat across Proxmox clusters, so a control plane elsewhere
-// says nothing about a node here. Zones sharing a credentialsRef share a
-// Proxmox cluster; a zone without one, and a location without a zone, reach
-// the ProxmoxCluster's.
+// says nothing about a node here. Locations count together when their zones
+// would get the same client from ClusterScope.ProxmoxClientForZone.
 func onEndpoint(cluster *infrav1.ProxmoxCluster, zone string, locations []infrav1.NodeLocation) []infrav1.NodeLocation {
 	want := endpointOf(cluster, zone)
 	var kept []infrav1.NodeLocation
@@ -175,16 +174,15 @@ func onEndpoint(cluster *infrav1.ProxmoxCluster, zone string, locations []infrav
 	return kept
 }
 
-// endpointOf names the credentials Secret that reaches the zone's Proxmox
-// cluster, "" for the controller's own credentials.
+// endpointOf names the client ClusterScope.ProxmoxClientForZone reaches the
+// zone with: the zone's own credentialsRef, else "" for the ProxmoxCluster's
+// client, however that one was built.
 func endpointOf(cluster *infrav1.ProxmoxCluster, zone string) string {
-	ref := cluster.Spec.CredentialsRef
-	if zc := cluster.GetZoneConfig(zone); zc != nil && zc.CredentialsRef != nil {
-		ref = zc.CredentialsRef
-	}
-	if ref == nil {
+	zc := cluster.GetZoneConfig(zone)
+	if zc == nil || zc.CredentialsRef == nil {
 		return ""
 	}
+	ref := zc.CredentialsRef
 	namespace := ref.Namespace
 	if namespace == "" {
 		namespace = cluster.Namespace

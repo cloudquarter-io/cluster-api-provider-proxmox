@@ -196,6 +196,14 @@ func TestSelectNodeControlPlaneNeverSharesANode(t *testing.T) {
 		require.Contains(t, []string{"pve1", "pve3"}, node)
 	})
 
+	t.Run("no node has room, one is free: wait, never fail", func(t *testing.T) {
+		client := fakeResourceClient{"pve1": miBytes(7), "pve2": miBytes(4), "pve3": miBytes(6)}
+
+		node, err := selectNode(context.Background(), client, machine, at("pve1", "pve3"), allowedNodes, &infrav1.SchedulerHints{}, true)
+		require.Equal(t, NoFreeNodeError{node: "pve2", available: miBytes(4), requested: miBytes(requestMiB)}, err)
+		require.Empty(t, node)
+	})
+
 	t.Run("several free nodes: the one with the most memory", func(t *testing.T) {
 		client := fakeResourceClient{"pve1": miBytes(40), "pve2": miBytes(10), "pve3": miBytes(12)}
 
@@ -249,10 +257,11 @@ func TestControlPlanesCountOnTheirOwnProxmoxCluster(t *testing.T) {
 	// Zones sharing a Secret share a Proxmox cluster; another Secret is another one.
 	require.Equal(t, []string{"in-a1", "in-a2"}, names(onEndpoint(cluster, "a2", locations)))
 	require.Equal(t, []string{"in-b"}, names(onEndpoint(cluster, "b", locations)))
-	// A zone without a Secret, no zone, and a zone naming the ProxmoxCluster's
-	// own Secret all reach the ProxmoxCluster's Proxmox cluster.
-	require.Equal(t, []string{"in-plain", "zoneless", "in-own"}, names(onEndpoint(cluster, "", locations)))
-	require.Equal(t, []string{"in-plain", "zoneless", "in-own"}, names(onEndpoint(cluster, "own", locations)))
+	// A zone without a Secret and no zone get the ProxmoxCluster's client,
+	// which the controller may have built from its environment rather than
+	// spec.credentialsRef; a zone naming a Secret gets that Secret's client.
+	require.Equal(t, []string{"in-plain", "zoneless"}, names(onEndpoint(cluster, "", locations)))
+	require.Equal(t, []string{"in-own"}, names(onEndpoint(cluster, "own", locations)))
 }
 
 func TestScheduleVM(t *testing.T) {
