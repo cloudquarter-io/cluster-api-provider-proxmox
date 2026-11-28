@@ -44,21 +44,6 @@ func (err InsufficientMemoryError) Error() string {
 		err.requested, err.node, err.available)
 }
 
-// NoFreeNodeError is returned for a control plane when nodes free of its
-// cluster's control planes exist but none has room. Unlike
-// InsufficientMemoryError it does not fail the machine: the reconcile is
-// retried until one of them has room.
-type NoFreeNodeError struct {
-	node      string
-	available uint64
-	requested uint64
-}
-
-func (err NoFreeNodeError) Error() string {
-	return fmt.Sprintf("waiting for a node free of the cluster's control planes: cannot reserve %dB of memory on node %s, the one with the most: %dB available memory left",
-		err.requested, err.node, err.available)
-}
-
 // ScheduleVM decides which node to a ProxmoxMachine should be scheduled on.
 // It requires the machine's ProxmoxCluster to have at least 1 allowed node.
 func ScheduleVM(ctx context.Context, machineScope *scope.MachineScope) (string, error) {
@@ -115,12 +100,13 @@ func selectNode(
 	var decision string
 	if free := withoutReplicas(byMemory); controlPlane && len(free) > 0 {
 		// A control plane never joins a node that holds another of its cluster's
-		// while a node free of them exists: if none of those has room, it waits.
-		// Two control planes on one node fail together, and Proxmox HA negative
-		// resource affinity would live-migrate one of them, the serving one
-		// included, as soon as the new one is registered.
+		// while a node free of them exists: if none of those has room, it is
+		// refused as for no room at all. Two control planes on one node fail
+		// together, and Proxmox HA negative resource affinity would live-migrate
+		// one of them, the serving one included, as soon as the new one is
+		// registered.
 		if requestedMemory > free[0].AvailableMemory {
-			return "", NoFreeNodeError{
+			return "", InsufficientMemoryError{
 				node:      free[0].Name,
 				available: free[0].AvailableMemory,
 				requested: requestedMemory,

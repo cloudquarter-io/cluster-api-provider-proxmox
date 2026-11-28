@@ -182,12 +182,12 @@ func TestSelectNodeControlPlaneNeverSharesANode(t *testing.T) {
 		return locations
 	}
 
-	t.Run("the only free node lacks room: wait, never share", func(t *testing.T) {
+	t.Run("the only free node lacks room: refused, never shared", func(t *testing.T) {
 		client := fakeResourceClient{"pve1": miBytes(20), "pve2": miBytes(4), "pve3": miBytes(20)}
 		locations := at("pve1", "pve3")
 
 		node, err := selectNode(context.Background(), client, machine, locations, allowedNodes, &infrav1.SchedulerHints{}, true)
-		require.Equal(t, NoFreeNodeError{node: "pve2", available: miBytes(4), requested: miBytes(requestMiB)}, err)
+		require.Equal(t, InsufficientMemoryError{node: "pve2", available: miBytes(4), requested: miBytes(requestMiB)}, err)
 		require.Empty(t, node)
 
 		// A worker with the same inputs still lands where memory allows.
@@ -196,11 +196,11 @@ func TestSelectNodeControlPlaneNeverSharesANode(t *testing.T) {
 		require.Contains(t, []string{"pve1", "pve3"}, node)
 	})
 
-	t.Run("no node has room, one is free: wait, never fail", func(t *testing.T) {
+	t.Run("no node has room: the refusal names the best free node", func(t *testing.T) {
 		client := fakeResourceClient{"pve1": miBytes(7), "pve2": miBytes(4), "pve3": miBytes(6)}
 
 		node, err := selectNode(context.Background(), client, machine, at("pve1", "pve3"), allowedNodes, &infrav1.SchedulerHints{}, true)
-		require.Equal(t, NoFreeNodeError{node: "pve2", available: miBytes(4), requested: miBytes(requestMiB)}, err)
+		require.Equal(t, InsufficientMemoryError{node: "pve2", available: miBytes(4), requested: miBytes(requestMiB)}, err)
 		require.Empty(t, node)
 	})
 
