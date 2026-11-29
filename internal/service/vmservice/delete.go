@@ -113,7 +113,7 @@ const (
 
 // locateVMForDelete finds where the machine's VMID is before deleting it.
 // Proxmox HA moves a VM without CAPMOX, and on the node it left the VM "does
-// not exist", which would release the machine and leave the VM running. The
+// not exist", so the delete addresses the node the cluster lists. The
 // cluster listing only says where the VMID is; ownership is read from the VM
 // there (vmOwnership), never from the listing's name, which can be stale.
 func locateVMForDelete(ctx context.Context, machineScope *scope.MachineScope, cloneUnnamed bool) (vmLocation, error) {
