@@ -41,7 +41,7 @@ func TestDeleteVM_SuccessNotFound(t *testing.T) {
 	}, false)
 
 	proxmoxClient.EXPECT().FindVMResource(context.TODO(), uint64(123)).Return(nil, fmt.Errorf("unable to find VM: %w", goproxmox.ErrVMNotListed)).Once()
-	proxmoxClient.EXPECT().DeleteVM(context.TODO(), "node1", int64(123)).Return(nil, errors.New("vm does not exist: some reason")).Once()
+	proxmoxClient.EXPECT().DeleteVM(context.TODO(), "node1", int64(123)).Return(nil, goproxmox.ErrVMIDFree).Once()
 
 	require.NoError(t, DeleteVM(context.TODO(), machineScope))
 	require.Empty(t, machineScope.ProxmoxMachine.Finalizers)
@@ -241,10 +241,39 @@ func TestDeleteVM_KeepsTheRecordedNodeWhenTheListingNamesNone(t *testing.T) {
 func TestDeleteVM_WithoutAVMIDLocatesNothing(t *testing.T) {
 	machineScope, proxmoxClient, _ := setupReconcilerTest(t)
 
-	proxmoxClient.EXPECT().DeleteVM(context.TODO(), "node1", int64(-1)).Return(nil, errors.New("vm with id -1 does not exist")).Once()
-
 	require.NoError(t, DeleteVM(context.TODO(), machineScope))
 	proxmoxClient.AssertNotCalled(t, "FindVMResource", context.TODO(), uint64(18446744073709551615))
+	proxmoxClient.AssertNotCalled(t, "DeleteVM", context.TODO(), "node1", int64(-1))
+}
+
+// A live migration moves the VM's config to the new node at its end; a call
+// on the old node after that answers that the config does not exist.
+func TestDeleteVM_RetriesWhenAMigrationEndsDuringTheDelete(t *testing.T) {
+	gone := errors.New("500 Configuration file 'nodes/node1/qemu-server/123.conf' does not exist")
+	for name, deleteErr := range map[string]error{
+		"read":    nil,
+		"stop":    fmt.Errorf("cannot stop vm id 123: %w", gone),
+		"destroy": fmt.Errorf("cannot delete vm with id 123: %w", gone),
+	} {
+		t.Run(name, func(t *testing.T) {
+			machineScope, proxmoxClient, _ := setupReconcilerTest(t)
+			machineScope.ProxmoxMachine.Spec.VirtualMachineID = new(int64(123))
+			machineScope.ProxmoxMachine.Finalizers = []string{infrav1.MachineFinalizer}
+			listed := newVMResource()
+			listed.Node = "node1"
+
+			proxmoxClient.EXPECT().FindVMResource(context.TODO(), uint64(123)).Return(listed, nil).Once()
+			if deleteErr == nil {
+				proxmoxClient.EXPECT().GetVM(context.TODO(), "node1", int64(123)).Return(nil, fmt.Errorf("cannot find vm with id 123: %w", gone)).Once()
+			} else {
+				proxmoxClient.EXPECT().GetVM(context.TODO(), "node1", int64(123)).Return(namedVM("test"), nil).Once()
+				proxmoxClient.EXPECT().DeleteVM(context.TODO(), "node1", int64(123)).Return(nil, deleteErr).Once()
+			}
+
+			require.Error(t, DeleteVM(context.TODO(), machineScope))
+			require.Equal(t, []string{infrav1.MachineFinalizer}, machineScope.ProxmoxMachine.Finalizers)
+		})
+	}
 }
 
 func TestDeleteVM_RetriesWhenTheVMCannotBeLocated(t *testing.T) {
