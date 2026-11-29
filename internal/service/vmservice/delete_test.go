@@ -242,6 +242,7 @@ func TestDeleteVM_WithoutAVMIDLocatesNothing(t *testing.T) {
 	machineScope, proxmoxClient, _ := setupReconcilerTest(t)
 
 	require.NoError(t, DeleteVM(context.TODO(), machineScope))
+	require.Empty(t, machineScope.ProxmoxMachine.Finalizers)
 	proxmoxClient.AssertNotCalled(t, "FindVMResource", context.TODO(), uint64(18446744073709551615))
 	proxmoxClient.AssertNotCalled(t, "DeleteVM", context.TODO(), "node1", int64(-1))
 }
