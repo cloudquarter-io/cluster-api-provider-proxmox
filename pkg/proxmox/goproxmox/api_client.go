@@ -253,7 +253,7 @@ func (c *APIClient) DeleteVM(ctx context.Context, nodeName string, vmID int64) (
 	vm, err := node.VirtualMachine(ctx, int(vmID))
 	if err != nil {
 		// The VMID is in use: a VM that just migrated off this node is not
-		// deleted, so callers test ErrVMNotOnNode before "does not exist".
+		// deleted.
 		return nil, fmt.Errorf("vm with id %d: %w %s: %w", vmID, ErrVMNotOnNode, nodeName, err)
 	}
 

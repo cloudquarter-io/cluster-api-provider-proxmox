@@ -18,7 +18,6 @@ package vmservice
 
 import (
 	"context"
-	"strings"
 
 	"github.com/luthermonson/go-proxmox"
 	"github.com/pkg/errors"
@@ -61,6 +60,10 @@ func DeleteVM(ctx context.Context, machineScope *scope.MachineScope) error {
 // on, neither deleted nor released.
 func destroyVM(ctx context.Context, machineScope *scope.MachineScope, cloneUnnamed bool) (released bool, err error) {
 	vmID := machineScope.ProxmoxMachine.GetVirtualMachineID()
+	// No VMID recorded: the machine has no VM to delete.
+	if vmID < 100 {
+		return true, nil
+	}
 	where, err := locateVMForDelete(ctx, machineScope, cloneUnnamed)
 	if err == nil && where == vmUnnamed {
 		return false, nil
@@ -82,7 +85,10 @@ func destroyVM(ctx context.Context, machineScope *scope.MachineScope, cloneUnnam
 		}
 	}
 	if err != nil {
-		if errors.Is(err, goproxmox.ErrVMIDFree) || (VMNotFound(err) && !errors.Is(err, goproxmox.ErrVMNotOnNode)) {
+		// Only the cluster proves the VM gone: its VMID is free or another guest
+		// holds it. A node answers "does not exist" for a VM that just migrated
+		// off it, so any other error is retried.
+		if errors.Is(err, goproxmox.ErrVMIDFree) {
 			return true, nil
 		}
 		return false, err
@@ -107,14 +113,11 @@ const (
 
 // locateVMForDelete finds where the machine's VMID is before deleting it.
 // Proxmox HA moves a VM without CAPMOX, and on the node it left the VM "does
-// not exist", which would release the machine and leave the VM running. The
+// not exist", so the delete addresses the node the cluster lists. The
 // cluster listing only says where the VMID is; ownership is read from the VM
 // there (vmOwnership), never from the listing's name, which can be stale.
 func locateVMForDelete(ctx context.Context, machineScope *scope.MachineScope, cloneUnnamed bool) (vmLocation, error) {
 	vmID := machineScope.ProxmoxMachine.GetVirtualMachineID()
-	if vmID < 100 {
-		return vmUnlisted, nil
-	}
 	rsc, err := machineScope.ProxmoxClient().FindVMResource(ctx, uint64(vmID))
 	if errors.Is(err, goproxmox.ErrVMNotListed) {
 		return vmUnlisted, nil
@@ -177,9 +180,4 @@ func vmOwnership(machineScope *scope.MachineScope, config *proxmox.VirtualMachin
 		return vmMaybeOurs
 	}
 	return vmNotOurs
-}
-
-// VMNotFound checks if the given err is related to that the VM is not found in Proxmox.
-func VMNotFound(err error) bool {
-	return strings.Contains(err.Error(), "does not exist")
 }
