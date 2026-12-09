@@ -1308,6 +1308,14 @@ spec:
                                 type: string
                               type: array
                               x-kubernetes-list-type: set
+                            pool:
+                              description: |-
+                                pool is the Proxmox pool the machines placed in this zone are added
+                                to, in place of the ProxmoxMachine's own pool. A zone backed by its own
+                                Proxmox cluster holds its own pools, which the ProxmoxMachine cannot
+                                name.
+                              minLength: 1
+                              type: string
                             storage:
                               description: |-
                                 storage is the target storage of the full clone for the machines

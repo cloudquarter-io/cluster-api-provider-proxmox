@@ -387,13 +387,14 @@ spec:
 | `credentialsRef` | `SecretReference` | the cluster's client | Credentials of the Proxmox cluster backing this zone, in the shape of the ProxmoxCluster's `credentialsRef`; the Secret must be named. Machines placed in the zone are cloned, configured and deleted through that endpoint. The Secret is recorded as used by the ProxmoxCluster and finalized, like the cluster's own, and is released when the zone or the reference is removed from the spec; see [Credentials Secrets](#credentials-secrets). |
 | `templateSource` | `TemplateSource` | the machine's | The template the zone's machines are cloned from (`sourceNode` + `templateID`, or `templateSelector`), replacing the ProxmoxMachine's. |
 | `storage` | `string` | the machine's | Target storage of the full clone for the zone's machines. |
+| `pool` | `string` | the machine's | Proxmox pool the zone's machines are added to, replacing the ProxmoxMachine's `pool`. |
 | `networkDevices` | `[]ZoneNetworkDevice` | the machine's | Per device name, overrides the `bridge`, `model`, `mtu`, `vlan` and `queues` of the ProxmoxMachine's device of the same name (`net0` when unnamed). Every device named here must be one the machine declares; an override naming another device keeps the zone's machines from being cloned until it is fixed. Addressing stays the machine's device configuration and the zone's IP config; `mtu` sets the Proxmox NIC only, the guest's link MTU is still the machine device's `linkMtu`. |
 
 ### One Proxmox cluster per zone
 
 A zone may be backed by its own Proxmox cluster: give it a `credentialsRef`,
-the template it holds, its storage and the bridge and VLAN its machines attach
-to. The name `default` is reserved for the implicit zone, the ProxmoxCluster
+the template it holds, its storage, its pool and the bridge and VLAN its
+machines attach to. The name `default` is reserved for the implicit zone, the ProxmoxCluster
 itself, and is refused on a zone. A ProxmoxCluster whose zones all carry a `credentialsRef` needs no
 `credentialsRef` of its own; every Machine of such a cluster must then carry
 a `failureDomain` (KubeadmControlPlane sets one, a MachineDeployment only when
@@ -412,6 +413,7 @@ per node name.
         sourceNode: pve-a1
         templateID: 9000
       storage: ceph-a
+      pool: capi-a
       networkDevices:
         - name: net0
           bridge: vmbr1
@@ -429,6 +431,7 @@ per node name.
         sourceNode: pve-b1
         templateID: 9000
       storage: ceph-b
+      pool: capi-b
       networkDevices:
         - name: net0
           bridge: vmbr1

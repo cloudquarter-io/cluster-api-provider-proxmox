@@ -685,8 +685,8 @@ func createVM(ctx context.Context, scope *scope.MachineScope) (proxmox.VMCloneRe
 		options.Format = string(*scope.ProxmoxMachine.Spec.Format)
 	}
 	options.Full = ptr.Deref(scope.ProxmoxMachine.Spec.Full, true)
-	if scope.ProxmoxMachine.Spec.Pool != nil {
-		options.Pool = *scope.ProxmoxMachine.Spec.Pool
+	if pool := scope.Pool(); pool != nil {
+		options.Pool = *pool
 	}
 	if scope.ProxmoxMachine.Spec.SnapName != nil {
 		options.SnapName = *scope.ProxmoxMachine.Spec.SnapName

@@ -122,12 +122,21 @@ var _ = Describe("Controller Test", func() {
 			g.Expect(k8sClient.Create(testEnv.GetContext(), &cluster)).To(MatchError(ContainSubstring("spec.zoneConfig[0].credentialsRef.name")))
 		})
 
-		It("should allow zones with their own credentials, template, storage and devices", func() {
+		It("should disallow an empty zone pool", func() {
+			cluster := validProxmoxCluster("test-zone-pool")
+			zone := zoneConfig("dc-a", "10.10.20.0/24")
+			zone.Pool = new("")
+			cluster.Spec.ZoneConfigs = []infrav1.ZoneConfigSpec{zone}
+			g.Expect(k8sClient.Create(testEnv.GetContext(), &cluster)).To(MatchError(ContainSubstring("spec.zoneConfig[0].pool")))
+		})
+
+		It("should allow zones with their own credentials, template, storage, pool and devices", func() {
 			cluster := validProxmoxCluster("test-zone-inputs")
 			zone := zoneConfig("dc-a", "10.10.20.0/24")
 			zone.CredentialsRef = &corev1.SecretReference{Name: "pve-a"}
 			zone.TemplateSource = &infrav1.TemplateSource{SourceNode: new("pve-a1"), TemplateID: new(int32(9000))}
 			zone.Storage = new("ceph-a")
+			zone.Pool = new("capi-a")
 			zone.NetworkDevices = []infrav1.ZoneNetworkDevice{{Name: "net0", Bridge: new("vmbr1"), VLAN: new(int32(110))}}
 			cluster.Spec.ZoneConfigs = []infrav1.ZoneConfigSpec{zone}
 			g.Expect(k8sClient.Create(testEnv.GetContext(), &cluster)).To(Succeed())
