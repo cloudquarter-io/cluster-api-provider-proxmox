@@ -455,7 +455,7 @@ func TestMachineScope_ZoneCloneInputs(t *testing.T) {
 		require.Equal(t, machine().Spec.Network.NetworkDevices, scope.NetworkDevices())
 	})
 
-	t.Run("the zone's template and storage replace the machine's", func(t *testing.T) {
+	t.Run("the zone's template, storage and pool replace the machine's", func(t *testing.T) {
 		scope := newScope("zone-a", machine())
 		require.Equal(t, int32(9000), scope.TemplateID())
 		require.Equal(t, "pve-a1", scope.SourceNode())
