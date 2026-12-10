@@ -399,6 +399,7 @@ func TestMachineScope_ZoneCloneInputs(t *testing.T) {
 					Nodes:          []string{"pve-a1"},
 					TemplateSource: &infrav1.TemplateSource{SourceNode: new("pve-a1"), TemplateID: new(int32(9000))},
 					Storage:        new("ceph-a"),
+					Pool:           new("capi-a"),
 					NetworkDevices: []infrav1.ZoneNetworkDevice{
 						{Name: "net0", Bridge: new("vmbr-a"), VLAN: new(int32(110))},
 					},
@@ -416,6 +417,7 @@ func TestMachineScope_ZoneCloneInputs(t *testing.T) {
 				VirtualMachineCloneSpec: infrav1.VirtualMachineCloneSpec{
 					TemplateSource: infrav1.TemplateSource{SourceNode: new("pve1"), TemplateID: new(int32(123))},
 					Storage:        new("local"),
+					Pool:           new("capi"),
 				},
 				Network: &infrav1.NetworkSpec{
 					NetworkDevices: []infrav1.NetworkDevice{
@@ -441,6 +443,7 @@ func TestMachineScope_ZoneCloneInputs(t *testing.T) {
 		require.Equal(t, int32(123), scope.TemplateID())
 		require.Equal(t, "pve1", scope.SourceNode())
 		require.Equal(t, "local", *scope.Storage())
+		require.Equal(t, "capi", *scope.Pool())
 		require.Equal(t, machine().Spec.Network.NetworkDevices, scope.NetworkDevices())
 	})
 
@@ -448,16 +451,24 @@ func TestMachineScope_ZoneCloneInputs(t *testing.T) {
 		scope := newScope("zone-b", machine())
 		require.Equal(t, int32(123), scope.TemplateID())
 		require.Equal(t, "local", *scope.Storage())
+		require.Equal(t, "capi", *scope.Pool())
 		require.Equal(t, machine().Spec.Network.NetworkDevices, scope.NetworkDevices())
 	})
 
-	t.Run("the zone's template and storage replace the machine's", func(t *testing.T) {
+	t.Run("the zone's template, storage and pool replace the machine's", func(t *testing.T) {
 		scope := newScope("zone-a", machine())
 		require.Equal(t, int32(9000), scope.TemplateID())
 		require.Equal(t, "pve-a1", scope.SourceNode())
 		require.Nil(t, scope.TemplateSelectorTags())
 		require.Equal(t, infrav1.TemplateMatchPolicyExact, scope.TemplateMatchPolicy())
 		require.Equal(t, "ceph-a", *scope.Storage())
+		require.Equal(t, "capi-a", *scope.Pool())
+	})
+
+	t.Run("neither the zone nor the machine names a pool", func(t *testing.T) {
+		proxmoxMachine := machine()
+		proxmoxMachine.Spec.Pool = nil
+		require.Nil(t, newScope("zone-b", proxmoxMachine).Pool())
 	})
 
 	t.Run("a zone selector replaces a machine vmid", func(t *testing.T) {

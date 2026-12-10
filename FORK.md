@@ -19,7 +19,7 @@ additive and contributable upstream.
 - Upstream's open failure-domain contract for zones (ionos-cloud PR #720):
   `zoneConfig` entries become CAPI failure domains, each with its own nodes.
 - Per-zone endpoint and clone inputs on `ZoneConfigSpec`: `credentialsRef`,
-  `templateSource`, `storage` and `networkDevices`. See
+  `templateSource`, `storage`, `pool` and `networkDevices`. See
   `docs/advanced-setups.md`, "One Proxmox cluster per zone".
 - A credentials Secret in another namespace than its ProxmoxCluster is
   recorded as used with a label, not an owner reference, so Kubernetes does

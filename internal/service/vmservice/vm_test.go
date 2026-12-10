@@ -225,24 +225,28 @@ func TestEnsureVirtualMachine_CreateVM_FullOptions_TemplateSelector(t *testing.T
 	requireConditionIsFalse(t, machineScope.ProxmoxMachine, infrav1.ProxmoxMachineVirtualMachineProvisionedCondition)
 }
 
-func TestEnsureVirtualMachine_CreateVM_ZoneTemplateAndStorage(t *testing.T) {
+func TestEnsureVirtualMachine_CreateVM_ZoneTemplateStorageAndPool(t *testing.T) {
 	machineScope, proxmoxClient, _ := setupReconcilerTestWithCondition(t, infrav1.ProxmoxMachineVirtualMachineProvisionedCloningReason,
 		func(machine *clusterv1.Machine, infraCluster *infrav1.ProxmoxCluster, infraMachine *infrav1.ProxmoxMachine) {
 			machine.Spec.FailureDomain = zoneA
 			infraMachine.Spec.Storage = new("local")
+			infraMachine.Spec.Pool = new("capi")
 			infraCluster.Spec.ZoneConfigs = []infrav1.ZoneConfigSpec{{
 				Zone:           new(zoneA),
 				Nodes:          []string{"node2"},
 				TemplateSource: &infrav1.TemplateSource{SourceNode: new("node2"), TemplateID: new(int32(456))},
 				Storage:        new("ceph-a"),
+				Pool:           new("capi-a"),
 			}}
 		})
-	// The zone's template, source node and storage win over the machine's
-	// (template 123 on node1, storage local); the zone's nodes fence the clone.
+	// The zone's template, source node, storage and pool win over the
+	// machine's (template 123 on node1, storage local, pool capi); the zone's
+	// nodes fence the clone.
 	expectedOptions := proxmox.VMCloneRequest{
 		Node:    "node2",
 		Name:    "test",
 		Full:    true,
+		Pool:    "capi-a",
 		Storage: "ceph-a",
 		Target:  "node2",
 	}

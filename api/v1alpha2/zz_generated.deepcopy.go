@@ -1329,6 +1329,11 @@ func (in *ZoneConfigSpec) DeepCopyInto(out *ZoneConfigSpec) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.Pool != nil {
+		in, out := &in.Pool, &out.Pool
+		*out = new(string)
+		**out = **in
+	}
 	if in.NetworkDevices != nil {
 		in, out := &in.NetworkDevices, &out.NetworkDevices
 		*out = make([]ZoneNetworkDevice, len(*in))

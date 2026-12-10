@@ -195,6 +195,16 @@ type ZoneConfigSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	Storage *string `json:"storage,omitempty"`
 
+	// pool is the Proxmox pool the machines placed in this zone are added
+	// to when they are cloned, in place of the ProxmoxMachine's own pool. A
+	// zone backed by its own Proxmox cluster holds its own pools, which the
+	// ProxmoxMachine cannot name. A change does not move the zone's existing
+	// VMs: they stay in the pool they were cloned into until they are
+	// replaced.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	Pool *string `json:"pool,omitempty"`
+
 	// networkDevices overrides, per device name, the bridge, model, mtu,
 	// vlan and queues of the ProxmoxMachine's network device of the same
 	// name for the machines placed in this zone. Every device named here

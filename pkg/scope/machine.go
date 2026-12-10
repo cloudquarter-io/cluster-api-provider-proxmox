@@ -167,8 +167,8 @@ func (err FailureDomainNotFoundError) Error() string {
 //   - allowed nodes: failure domain zone nodes > ProxmoxMachine spec > ProxmoxCluster spec
 //   - zone: failure domain > Spec.Network.Zone > nil (the default zone)
 //
-// The zone also decides the clone inputs the TemplateID, SourceNode, Storage
-// and NetworkDevices accessors read: the zone's, where it declares them,
+// The zone also decides the clone inputs the TemplateID, SourceNode, Storage,
+// Pool and NetworkDevices accessors read: the zone's, where it declares them,
 // over the ProxmoxMachine's.
 //
 // When the referenced failure domain is not configured in the ProxmoxCluster
@@ -373,6 +373,15 @@ func (m *MachineScope) Storage() *string {
 		return zc.Storage
 	}
 	return m.ProxmoxMachine.Spec.Storage
+}
+
+// Pool returns the Proxmox pool the clone is added to: the zone's where it
+// declares one, else the ProxmoxMachine's; nil when neither does.
+func (m *MachineScope) Pool() *string {
+	if zc := m.zoneConfig(); zc != nil && zc.Pool != nil {
+		return zc.Pool
+	}
+	return m.ProxmoxMachine.Spec.Pool
 }
 
 // NetworkDevices returns the machine's network devices with the zone's
