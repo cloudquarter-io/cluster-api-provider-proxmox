@@ -224,6 +224,21 @@ func TestDeleteVM_WaitsForARunningVMToStop(t *testing.T) {
 	require.Nil(t, conditions.Get(machineScope.ProxmoxMachine, infrav1.ProxmoxMachineVirtualMachineProvisionedCondition))
 }
 
+func TestDeleteVM_WaitsForTheVMsDiskImagesToGo(t *testing.T) {
+	machineScope, proxmoxClient, _ := setupReconcilerTest(t)
+	machineScope.ProxmoxMachine.Spec.VirtualMachineID = new(int64(123))
+	machineScope.ProxmoxMachine.Status.ProxmoxNode = new("node1")
+	machineScope.ProxmoxMachine.Finalizers = []string{infrav1.MachineFinalizer}
+
+	proxmoxClient.EXPECT().FindVMResource(context.TODO(), uint64(123)).Return(newVMResource(), nil).Once()
+	proxmoxClient.EXPECT().GetVM(context.TODO(), "node1", int64(123)).Return(namedVM("test"), nil).Once()
+	proxmoxClient.EXPECT().DeleteVM(context.TODO(), "node1", int64(123)).Return(nil, fmt.Errorf("%w: 1 of vm 123 still listed", goproxmox.ErrVMImagesRemain)).Once()
+
+	require.NoError(t, DeleteVM(context.TODO(), machineScope))
+	require.Equal(t, []string{infrav1.MachineFinalizer}, machineScope.ProxmoxMachine.Finalizers)
+	require.Nil(t, conditions.Get(machineScope.ProxmoxMachine, infrav1.ProxmoxMachineVirtualMachineProvisionedCondition))
+}
+
 func TestDeleteVM_KeepsTheRecordedNodeWhenTheListingNamesNone(t *testing.T) {
 	machineScope, proxmoxClient, _ := setupReconcilerTest(t)
 	machineScope.ProxmoxMachine.Spec.VirtualMachineID = new(int64(123))
