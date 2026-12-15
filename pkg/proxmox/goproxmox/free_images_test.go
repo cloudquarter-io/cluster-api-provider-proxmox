@@ -253,6 +253,7 @@ func TestDeleteVM_WaitsWhileAnImageIsStillListed(t *testing.T) {
 
 			_, err := client.DeleteVM(context.Background(), "test", 105)
 			require.ErrorIs(t, err, ErrVMImagesRemain)
+			require.NotContains(t, err.Error(), "%!")
 			require.Zero(t, calls()[freeDestroy])
 		})
 	}
