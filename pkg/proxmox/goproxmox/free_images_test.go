@@ -18,6 +18,7 @@ package goproxmox
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"testing"
@@ -45,19 +46,20 @@ const (
 	freeNotOurs   = "DELETE =~/nodes/test/storage/nfs/content/nfs:999"
 	freeNotListed = "DELETE =~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-disk-9.qcow2"
 	freeReplJobs  = "GET =~/cluster/replication"
+	freeActive    = "GET =~/nodes/test/tasks\\?"
 )
 
 // freeTestVM registers a stopped VM 105 on node test, with the config and
-// the status fields given over the defaults, no replication job, and its
-// destroy. It checks at the end that neither VM 999's disk nor VM 105's
+// the status fields given over the defaults, no replication job, no task
+// running, and its destroy. It checks at the end that neither VM 999's disk nor VM 105's
 // unreferenced image was removed.
 func freeTestVM(t *testing.T, config map[string]any, status map[string]any) *APIClient {
 	t.Helper()
 	client := newTestClient(t)
 
-	prevPoll := taskPollInterval
-	taskPollInterval = time.Millisecond
-	t.Cleanup(func() { taskPollInterval = prevPoll })
+	prevPoll, prevTimeout := taskPollInterval, imageRemovalTimeout
+	taskPollInterval, imageRemovalTimeout = time.Millisecond, 5*time.Second
+	t.Cleanup(func() { taskPollInterval, imageRemovalTimeout = prevPoll, prevTimeout })
 
 	vmStatus := map[string]any{"vmid": 105, "status": proxmox.StatusVirtualMachineStopped}
 	maps.Copy(vmStatus, status)
@@ -73,6 +75,8 @@ func freeTestVM(t *testing.T, config map[string]any, status map[string]any) *API
 	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/qemu/105/config`,
 		httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": config}))
 	httpmock.RegisterResponder(http.MethodGet, `=~/cluster/replication`,
+		httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{}}))
+	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks\?`,
 		httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{}}))
 	httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/qemu/105`,
 		httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": freeDestroyUPID}))
@@ -152,11 +156,12 @@ func TestDeleteVM_RetriesARemovalThatTimedOutOnTheStoragesLock(t *testing.T) {
 				removalTask().Then(removalTask()))
 			httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-cloudinit.qcow2`,
 				removalTask())
+			// Polled in the images' order: disk, cloud-init drive, then disk again.
 			httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks/.+imgdel.+/status`,
 				taskRunning().
+					Then(taskStopped("WARNINGS: 1")).
 					Then(taskStopped(lockTimeout)).
-					Then(taskStopped("OK")).
-					Then(taskStopped("WARNINGS: 1")))
+					Then(taskStopped("OK")))
 
 			_, err := client.DeleteVM(context.Background(), "test", 105)
 			require.ErrorIs(t, err, ErrVMImagesRemain)
@@ -182,6 +187,7 @@ func TestDeleteVM_RetriesARemovalNoNodeAnswered(t *testing.T) {
 		{name: "pveproxy cannot reach the node (596)", answer: noAnswer()},
 		{name: "a proxy in front of PVE (502)", answer: httpmock.NewStringResponder(http.StatusBadGateway, "<html>Bad Gateway</html>").Once()},
 		{name: "an answer that names no task", answer: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": nil}).Once()},
+		{name: "no HTTP answer", answer: httpmock.NewErrorResponder(errors.New("connection reset by peer")).Once()},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -279,6 +285,13 @@ func TestDeleteVM_LeavesTheImagesToTheDestroyOnAFinalError(t *testing.T) {
 			listings: 1,
 		},
 		{
+			name:     "the removal task's status cannot be read",
+			listing:  listed(freeDisk),
+			removal:  removalTask(),
+			task:     httpmock.NewStringResponder(http.StatusInternalServerError, "").Once(),
+			listings: 1,
+		},
+		{
 			name:     "the listing after the removals gets no answer",
 			listing:  listed(freeDisk).Then(noAnswer()),
 			removal:  removalTask(),
@@ -308,9 +321,7 @@ func TestDeleteVM_LeavesTheImagesToTheDestroyOnAFinalError(t *testing.T) {
 
 func TestDeleteVM_WaitsForARemovalTaskAtMostItsTimeout(t *testing.T) {
 	client := freeTestVM(t, freeTestConfig(), nil)
-	prev := imageTaskTimeout
-	imageTaskTimeout = 20 * time.Millisecond
-	t.Cleanup(func() { imageTaskTimeout = prev })
+	imageRemovalTimeout = 20 * time.Millisecond
 
 	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/storage/nfs/content`, listed(freeDisk).Then(listed(freeDisk)))
 	httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-disk-0.qcow2`, removalTask())
@@ -331,6 +342,7 @@ func TestDeleteVM_KeepsTheImagesForTheDestroyWherePVEMightRefuseIt(t *testing.T)
 		config       map[string]any
 		status       map[string]any
 		replications httpmock.Responder
+		active       httpmock.Responder
 	}{
 		{name: "template", config: map[string]any{"template": 1}},
 		{name: "protected", config: map[string]any{"protection": 1}},
@@ -340,6 +352,10 @@ func TestDeleteVM_KeepsTheImagesForTheDestroyWherePVEMightRefuseIt(t *testing.T)
 			map[string]any{"id": "105-0", "guest": 105, "target": "test2"},
 		}})},
 		{name: "replication jobs not listed", replications: noAnswer()},
+		{name: "a task of the VM running", active: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{
+			map[string]any{"upid": "UPID:test:000D6BDB:041E0A56:654A5A1F:qmclone:105:root@pam:", "id": "105", "type": "qmclone"},
+		}})},
+		{name: "the VM's tasks not listed", active: noAnswer()},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -350,6 +366,9 @@ func TestDeleteVM_KeepsTheImagesForTheDestroyWherePVEMightRefuseIt(t *testing.T)
 			if test.replications != nil {
 				httpmock.RegisterResponder(http.MethodGet, `=~/cluster/replication`, test.replications)
 			}
+			if test.active != nil {
+				httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks\?`, test.active)
+			}
 
 			_, err := client.DeleteVM(context.Background(), "test", 105)
 			require.NoError(t, err)
@@ -357,6 +376,23 @@ func TestDeleteVM_KeepsTheImagesForTheDestroyWherePVEMightRefuseIt(t *testing.T)
 			require.Equal(t, 1, calls()[freeDestroy])
 		})
 	}
+}
+
+func TestDeleteVM_WaitsForARetryableRemovalBesideAFinalOne(t *testing.T) {
+	client := freeTestVM(t, freeTestConfig(), nil)
+
+	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/storage/nfs/content`,
+		listed(freeDisk, freeCloudInit).Then(listed(freeDisk, freeCloudInit)))
+	httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-disk-0.qcow2`,
+		removalTask())
+	httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-cloudinit.qcow2`,
+		httpmock.NewJsonResponderOrPanic(http.StatusForbidden, map[string]any{"data": nil}).Once())
+	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks/.+imgdel.+/status`,
+		taskStopped("cfs-lock 'storage-nfs' error: got lock request timeout"))
+
+	_, err := client.DeleteVM(context.Background(), "test", 105)
+	require.ErrorIs(t, err, ErrVMImagesRemain)
+	require.Zero(t, calls()[freeDestroy], "the VM is destroyed while an image whose removal can be retried remains")
 }
 
 func TestDeleteVM_FreesTheImagesOfAVMReplicatingNothing(t *testing.T) {
@@ -372,6 +408,7 @@ func TestDeleteVM_FreesTheImagesOfAVMReplicatingNothing(t *testing.T) {
 	_, err := client.DeleteVM(context.Background(), "test", 105)
 	require.NoError(t, err)
 	require.Equal(t, 1, calls()[freeReplJobs])
+	require.Equal(t, 1, calls()[freeActive])
 	require.Equal(t, 1, calls()[freeRemove])
 	require.Equal(t, 1, calls()[freeDestroy])
 }

@@ -36,9 +36,9 @@ import (
 var ErrVMImagesRemain = errors.New("disk images of the VM remain before its deletion")
 
 var (
-	// imageTaskTimeout bounds the wait for one image removal task. PVE gives
-	// up on a storage lock after 10 seconds.
-	imageTaskTimeout = time.Minute
+	// imageRemovalTimeout bounds the wait for a pass's removal tasks, which
+	// run side by side. PVE gives up on a storage lock after 10 seconds.
+	imageRemovalTimeout = 30 * time.Second
 	// taskPollInterval is how often a running task's status is read.
 	taskPollInterval = time.Second
 
@@ -79,16 +79,20 @@ func (c *APIClient) freeVMImages(ctx context.Context, vm *proxmox.VirtualMachine
 		return err
 	}
 
-	var retryErr error
-	for _, image := range left {
-		err := c.removeImage(ctx, vm.Node, image)
-		if err == nil {
-			continue
+	// A final failure does not end the wait for an image whose removal can
+	// be retried: that image is the one the destroy would leave behind.
+	var retryErr, finalErr error
+	for i, err := range c.removeImages(ctx, vm.Node, left) {
+		switch {
+		case err == nil:
+		case removalCanBeRetried(err):
+			retryErr = err
+		case finalErr == nil:
+			finalErr = fmt.Errorf("cannot remove disk image %s of vm %d: %w", left[i].volid, vm.VMID, err)
 		}
-		if !removalCanBeRetried(err) {
-			return fmt.Errorf("cannot remove disk image %s of vm %d: %w", image.volid, vm.VMID, err)
-		}
-		retryErr = err
+	}
+	if retryErr == nil && finalErr != nil {
+		return finalErr
 	}
 
 	// Whether they went, the listing says.
@@ -162,42 +166,76 @@ func (c *APIClient) listVMImages(ctx context.Context, vm *proxmox.VirtualMachine
 	return images, nil
 }
 
-// removeImage removes the image through the storage content API and waits
-// for the removal task, at most imageTaskTimeout.
-func (c *APIClient) removeImage(ctx context.Context, node string, image vmImage) error {
-	var upid proxmox.UPID
-	path := fmt.Sprintf("/nodes/%s/storage/%s/content/%s", node, url.PathEscape(image.storage), url.PathEscape(image.volid))
-	if err := c.Delete(ctx, path, &upid); err != nil {
-		return err
-	}
-	if upid == "" {
-		return errNoTask
+// removeImages removes the images through the storage content API, all at
+// once, and waits for their tasks, at most imageRemovalTimeout in all. It
+// returns each removal's error, in the images' order.
+func (c *APIClient) removeImages(ctx context.Context, node string, images []vmImage) []error {
+	errs := make([]error, len(images))
+	tasks := make([]*proxmox.Task, len(images))
+	for i, image := range images {
+		var upid proxmox.UPID
+		path := fmt.Sprintf("/nodes/%s/storage/%s/content/%s", node, url.PathEscape(image.storage), url.PathEscape(image.volid))
+		if err := c.Delete(ctx, path, &upid); err != nil {
+			errs[i] = err
+			continue
+		}
+		if upid == "" {
+			errs[i] = errNoTask
+			continue
+		}
+		tasks[i] = proxmox.NewTask(upid, c.Client)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, imageTaskTimeout)
+	ctx, cancel := context.WithTimeout(ctx, imageRemovalTimeout)
 	defer cancel()
 
-	task := proxmox.NewTask(upid, c.Client)
 	for {
-		err := task.Ping(ctx)
-		if err == nil && task.Status == "stopped" {
-			// PVE ends a task that warned with "WARNINGS: <n>": the image is
-			// gone or the next listing shows it.
-			if task.ExitStatus == "OK" || strings.HasPrefix(task.ExitStatus, "WARNINGS") {
-				return nil
+		running := 0
+		for i, task := range tasks {
+			if task == nil {
+				continue
 			}
-			return fmt.Errorf("task %s failed: %s", upid, task.ExitStatus)
+			if done, err := pollRemoval(ctx, task); done {
+				errs[i], tasks[i] = err, nil
+				continue
+			}
+			running++
 		}
-		// A status poll no node answered says nothing about the task.
-		if err != nil && !gotNoAnswer(err) {
-			return fmt.Errorf("cannot read task %s: %w", upid, err)
+		if running == 0 {
+			return errs
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("task %s: %w", upid, errTaskRunning)
+			for i, task := range tasks {
+				if task != nil {
+					errs[i] = fmt.Errorf("task %s: %w", task.UPID, errTaskRunning)
+				}
+			}
+			return errs
 		case <-time.After(taskPollInterval):
 		}
 	}
+}
+
+// pollRemoval reads a removal task's status once, and reports whether the
+// task is done and how it ended. A poll no node answered says nothing about
+// the task.
+func pollRemoval(ctx context.Context, task *proxmox.Task) (bool, error) {
+	if err := task.Ping(ctx); err != nil {
+		if gotNoAnswer(err) {
+			return false, nil
+		}
+		return true, fmt.Errorf("cannot read task %s: %w", task.UPID, err)
+	}
+	if task.Status != "stopped" {
+		return false, nil
+	}
+	// PVE ends a task that warned with "WARNINGS: <n>": the image is gone or
+	// the next listing shows it.
+	if task.ExitStatus == "OK" || strings.HasPrefix(task.ExitStatus, "WARNINGS") {
+		return true, nil
+	}
+	return true, fmt.Errorf("task %s failed: %s", task.UPID, task.ExitStatus)
 }
 
 // removalCanBeRetried reports whether a failed removal can go another time,

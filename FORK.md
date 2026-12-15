@@ -33,6 +33,10 @@ additive and contributable upstream.
   ProxmoxMachine, up to `--provision-retry-limit`. See
   `docs/advanced-setups.md`, "Retrying a failed provisioning".
 - A running VM is stopped before it is deleted.
+- A deleted VM's disk images are removed through the storage content API
+  before its destroy, which leaves one behind when it times out on the
+  storage's lock. See `docs/advanced-setups.md`, "Disk images of a deleted
+  VM".
 - A control plane is never cloned onto a node that holds another of its
   cluster's while a node free of them exists. See `docs/advanced-setups.md`,
   "Control planes on separate nodes".

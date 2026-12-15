@@ -293,13 +293,23 @@ func (c *APIClient) DeleteVM(ctx context.Context, nodeName string, vmID int64) (
 
 // imagesGoBeforeDestroy reports whether DeleteVM removes the stopped VM's
 // disk images before it destroys the VM. The images stay for the destroy, as
-// before, wherever PVE might refuse it or another VM may need them: a
+// before, wherever PVE might refuse the destroy or still use them: a
 // template, whose images may back linked clones; a protected or locked VM; an
-// HA-managed or replicated one, which PVE destroys only with purge; and
-// whenever the VM's replication jobs cannot be listed.
+// HA-managed or replicated one, which PVE destroys only with purge; a VM with
+// a task running, such as a clone of it, which holds its config's lock
+// without setting the lock property; and whenever any of these cannot be read.
 func (c *APIClient) imagesGoBeforeDestroy(ctx context.Context, vm *proxmox.VirtualMachine) bool {
 	config := vm.VirtualMachineConfig
 	if config == nil || bool(config.Template) || bool(config.Protection) || config.Lock != "" || vm.HA.Managed != 0 {
+		return false
+	}
+
+	if busy, err := c.HasActiveTask(ctx, vm); err != nil || busy {
+		reason := "a task of the vm is running"
+		if err != nil {
+			reason = err.Error()
+		}
+		c.logger.Info("leaving the removal of the vm's disk images to its destroy", "vmID", vm.VMID, "reason", reason)
 		return false
 	}
 
