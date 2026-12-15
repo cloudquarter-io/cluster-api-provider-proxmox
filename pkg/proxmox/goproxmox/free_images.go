@@ -65,9 +65,9 @@ type vmImage struct {
 // fails instead, so it can be tried again. The VM's config holds the VMID
 // meanwhile, so no other VM can be given it.
 //
-// It returns ErrVMImagesRemain when an image is still listed after a removal
-// that timed out on the lock, got no answer from a node, or found the image
-// gone. Any other failed listing or removal returns its error.
+// It returns ErrVMImagesRemain while an image is known to remain after a
+// removal that can be tried again (removalCanBeRetried). Any other failure
+// returns its error, and the caller leaves the images to the destroy.
 func (c *APIClient) freeVMImages(ctx context.Context, vm *proxmox.VirtualMachine) error {
 	referenced := vmImageVolumes(vm.VirtualMachineConfig, uint64(vm.VMID))
 	if len(referenced) == 0 {
@@ -93,6 +93,9 @@ func (c *APIClient) freeVMImages(ctx context.Context, vm *proxmox.VirtualMachine
 
 	// Whether they went, the listing says.
 	left, err = c.listVMImages(ctx, vm, referenced)
+	if err != nil && retryErr != nil {
+		return fmt.Errorf("%w: last removal error: %w; %w", ErrVMImagesRemain, retryErr, err)
+	}
 	if err != nil || len(left) == 0 {
 		return err
 	}
@@ -102,10 +105,10 @@ func (c *APIClient) freeVMImages(ctx context.Context, vm *proxmox.VirtualMachine
 	return fmt.Errorf("%w: %d of vm %d still listed, last removal error: %w", ErrVMImagesRemain, len(left), vm.VMID, retryErr)
 }
 
-// vmImageVolumes returns, by storage, the volumes of the VM's disks,
-// cloud-init drive, EFI disk, TPM state and unused disks: the images PVE's
-// destroy removes. A drive on no storage, such as "none" or a host device, and
-// a CD-ROM other than the cloud-init drive are skipped.
+// vmImageVolumes returns, by storage, the volumes that the VM's disks,
+// cloud-init drive, EFI disk, TPM state and unused disks reference. A drive on
+// no storage ("none", a host device's absolute path) and a CD-ROM other than
+// the cloud-init drive are skipped.
 func vmImageVolumes(config *proxmox.VirtualMachineConfig, vmID uint64) map[string]map[string]bool {
 	volumes := map[string]map[string]bool{}
 	if config == nil {
@@ -116,7 +119,7 @@ func vmImageVolumes(config *proxmox.VirtualMachineConfig, vmID uint64) map[strin
 	add := func(drive string) {
 		volid, options, _ := strings.Cut(drive, ",")
 		storage, _, found := strings.Cut(volid, ":")
-		if !found || storage == "" {
+		if !found || storage == "" || strings.HasPrefix(volid, "/") {
 			return
 		}
 		if slices.Contains(strings.Split(options, ","), "media=cdrom") && !strings.Contains(volid, cloudInit) {
@@ -141,19 +144,14 @@ func vmImageVolumes(config *proxmox.VirtualMachineConfig, vmID uint64) map[strin
 }
 
 // listVMImages returns the referenced images that the VM's node lists on
-// their storages as owned by the VM's VMID. A listing no node answered
-// returns ErrVMImagesRemain.
+// their storages as owned by the VM's VMID.
 func (c *APIClient) listVMImages(ctx context.Context, vm *proxmox.VirtualMachine, referenced map[string]map[string]bool) ([]vmImage, error) {
 	var images []vmImage
 	for _, storage := range slices.Sorted(maps.Keys(referenced)) {
 		var content []*proxmox.StorageContent
 		path := fmt.Sprintf("/nodes/%s/storage/%s/content?content=images&vmid=%d", vm.Node, url.PathEscape(storage), vm.VMID)
 		if err := c.Get(ctx, path, &content); err != nil {
-			err = fmt.Errorf("cannot list the disk images of vm %d on storage %s: %w", vm.VMID, storage, err)
-			if gotNoAnswer(err) {
-				return nil, fmt.Errorf("%w: %w", ErrVMImagesRemain, err)
-			}
-			return nil, err
+			return nil, fmt.Errorf("cannot list the disk images of vm %d on storage %s: %w", vm.VMID, storage, err)
 		}
 		for _, item := range content {
 			if item != nil && item.VMID == uint64(vm.VMID) && referenced[storage][item.Volid] {
@@ -202,9 +200,10 @@ func (c *APIClient) removeImage(ctx context.Context, node string, image vmImage)
 	}
 }
 
-// removalCanBeRetried reports whether a failed removal can go another time:
-// PVE timed out on the storage's lock, no node answered, or the image is
-// already gone, which the next listing shows.
+// removalCanBeRetried reports whether a failed removal can go another time,
+// the next listing saying what is left: PVE timed out on the storage's lock,
+// no node answered, the answer named no task, the task outlived its wait, or
+// the image is already gone.
 func removalCanBeRetried(err error) bool {
 	return isLockTimeout(err) || gotNoAnswer(err) || isGone(err) ||
 		errors.Is(err, errNoTask) || errors.Is(err, errTaskRunning)
