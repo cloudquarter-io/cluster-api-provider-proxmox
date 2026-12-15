@@ -30,9 +30,9 @@ import (
 	"github.com/luthermonson/go-proxmox"
 )
 
-// ErrVMImagesRemain is returned by DeleteVM when a disk image of the VM is
-// still on its storage after a removal that can be tried again. The VM is
-// destroyed only once a later call finds none.
+// ErrVMImagesRemain is returned by DeleteVM when a disk image of the VM may
+// remain after its pass of removals: see freeVMImages. A later call tries
+// again.
 var ErrVMImagesRemain = errors.New("disk images of the VM remain before its deletion")
 
 var (
@@ -65,9 +65,11 @@ type vmImage struct {
 // fails instead, so it can be tried again. The VM's config holds the VMID
 // meanwhile, so no other VM can be given it.
 //
-// It returns ErrVMImagesRemain while an image is known to remain after a
-// removal that can be tried again (removalCanBeRetried). Any other failure
-// returns its error, and the caller leaves the images to the destroy.
+// It returns ErrVMImagesRemain when the listing after the removals still
+// shows an image, or fails after a removal that can be tried again
+// (removalCanBeRetried). It returns any other failure, unless a removal that
+// can be tried again failed beside it; the caller then leaves the images to
+// the destroy.
 func (c *APIClient) freeVMImages(ctx context.Context, vm *proxmox.VirtualMachine) error {
 	referenced := vmImageVolumes(vm.VirtualMachineConfig, uint64(vm.VMID))
 	if len(referenced) == 0 {
@@ -256,7 +258,8 @@ func isLockTimeout(err error) bool {
 		(strings.Contains(msg, "can't lock file") && strings.Contains(msg, "got timeout"))
 }
 
-// isGone reports whether PVE found no such image.
+// isGone reports whether PVE answered that something the removal needs does
+// not exist, such as the image or its storage: the next listing says which.
 func isGone(err error) bool {
 	return strings.Contains(err.Error(), "does not exist")
 }

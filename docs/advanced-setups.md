@@ -230,7 +230,7 @@ For the Proxmox API user/token you create for CAPMOX, these are the minimum requ
 * In the SDN example, `1234` is the optional VLAN ID if you want to restrict the user to a specific VLAN.
 * CAPMOX needs `PVEDataStoreAdmin` on a storage suitable for ISO images for cloud-init. Create a dedicated storage for this (you can use subdirectories in an existing network share for example).
 * CAPMOX needs `AllocateSpace` permissions on a storage suitable for disc images. This can be shared with other users as it is only accessed indirectly by cloning/deleting VMs.
-* With `Datastore.Allocate` on that storage too, a deleted VM's disk images are removed before its destroy; see [Disk images of a deleted VM](#disk-images-of-a-deleted-vm).
+* With `Datastore.Allocate` on that storage too, a deleted VM's disk images are removed before its destroy; see [Disk images of a deleted VM](#disk-images-of-a-deleted-vm). That privilege lets the token remove any volume on the storage, other users' included.
 
 ## Proxmox TLS communication
 
@@ -291,14 +291,17 @@ VMID wherever it runs.
 
 Proxmox VE's VM destroy only warns when it times out on a storage's lock
 while removing a disk image: the image stays on the storage. Before it
-destroys a stopped VM, CAPMOX therefore removes the images the VM's config
-references through the storage content API, whose task fails on a lock
-timeout, and destroys the VM only once none is left. The machine keeps its
+destroys a stopped VM, CAPMOX therefore removes the images that the VM's
+config references and that their storage lists as the VM's, through the
+storage content API, whose task fails on a lock timeout. The machine keeps its
 finalizer while an image remains whose removal can be retried. The token
 needs `Datastore.Allocate` on the VMs' storages for this; without it, or when
-a removal fails otherwise, the destroy removes the images as before. The
-images also stay for the destroy for a template, a protected, locked,
-HA-managed or replicated VM, and a VM with a task running.
+a listing or removal fails otherwise, the destroy removes the images as
+before. The images also stay for the destroy for a template, a protected,
+locked, HA-managed or replicated VM, and a VM with a task running. A pass
+waits up to 30 seconds for its removal tasks, and the ProxmoxMachine
+controller reconciles one machine at a time, so other machines wait
+meanwhile.
 
 ## Control planes on separate nodes
 

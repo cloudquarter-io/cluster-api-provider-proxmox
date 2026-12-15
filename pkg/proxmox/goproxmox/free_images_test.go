@@ -159,9 +159,9 @@ func TestDeleteVM_RetriesARemovalThatTimedOutOnTheStoragesLock(t *testing.T) {
 			// Polled in the images' order: disk, cloud-init drive, then disk again.
 			httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks/.+imgdel.+/status`,
 				taskRunning().
-					Then(taskStopped("WARNINGS: 1")).
+					Then(taskStopped("OK")).
 					Then(taskStopped(lockTimeout)).
-					Then(taskStopped("OK")))
+					Then(taskStopped("WARNINGS: 1")))
 
 			_, err := client.DeleteVM(context.Background(), "test", 105)
 			require.ErrorIs(t, err, ErrVMImagesRemain)
@@ -379,20 +379,31 @@ func TestDeleteVM_KeepsTheImagesForTheDestroyWherePVEMightRefuseIt(t *testing.T)
 }
 
 func TestDeleteVM_WaitsForARetryableRemovalBesideAFinalOne(t *testing.T) {
-	client := freeTestVM(t, freeTestConfig(), nil)
+	tests := []struct {
+		name    string
+		removal httpmock.Responder
+	}{
+		{name: "a lock timeout", removal: removalTask()},
+		{name: "an answer that names no task", removal: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": nil}).Once()},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client := freeTestVM(t, freeTestConfig(), nil)
 
-	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/storage/nfs/content`,
-		listed(freeDisk, freeCloudInit).Then(listed(freeDisk, freeCloudInit)))
-	httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-disk-0.qcow2`,
-		removalTask())
-	httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-cloudinit.qcow2`,
-		httpmock.NewJsonResponderOrPanic(http.StatusForbidden, map[string]any{"data": nil}).Once())
-	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks/.+imgdel.+/status`,
-		taskStopped("cfs-lock 'storage-nfs' error: got lock request timeout"))
+			httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/storage/nfs/content`,
+				listed(freeDisk, freeCloudInit).Then(listed(freeDisk, freeCloudInit)))
+			httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-disk-0.qcow2`,
+				test.removal)
+			httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-cloudinit.qcow2`,
+				httpmock.NewJsonResponderOrPanic(http.StatusForbidden, map[string]any{"data": nil}).Once())
+			httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks/.+imgdel.+/status`,
+				taskStopped("cfs-lock 'storage-nfs' error: got lock request timeout"))
 
-	_, err := client.DeleteVM(context.Background(), "test", 105)
-	require.ErrorIs(t, err, ErrVMImagesRemain)
-	require.Zero(t, calls()[freeDestroy], "the VM is destroyed while an image whose removal can be retried remains")
+			_, err := client.DeleteVM(context.Background(), "test", 105)
+			require.ErrorIs(t, err, ErrVMImagesRemain)
+			require.Zero(t, calls()[freeDestroy], "the VM is destroyed while an image whose removal can be retried remains")
+		})
+	}
 }
 
 func TestDeleteVM_FreesTheImagesOfAVMReplicatingNothing(t *testing.T) {
