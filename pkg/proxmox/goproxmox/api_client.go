@@ -270,6 +270,20 @@ func (c *APIClient) DeleteVM(ctx context.Context, nodeName string, vmID int64) (
 		return task, ErrVMStopping
 	}
 
+	// The destroy leaves a disk image behind when its storage's lock times
+	// out, so the images go first: see freeVMImages. A template, and a
+	// protected or locked VM, which PVE refuses to destroy, keep them.
+	if config := vm.VirtualMachineConfig; config != nil && !bool(config.Template) && !bool(config.Protection) && config.Lock == "" {
+		if err := c.freeVMImages(ctx, vm); err != nil {
+			if errors.Is(err, ErrVMImagesRemain) {
+				return nil, err
+			}
+			// Without the storage content API, such as without
+			// Datastore.Allocate, the destroy removes them, as before.
+			c.logger.Info("leaving the removal of the vm's disk images to its destroy", "vmID", vmID, "reason", err.Error())
+		}
+	}
+
 	task, err := vm.Delete(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("cannot delete vm with id %d: %w", vmID, err)

@@ -82,6 +82,11 @@ func destroyVM(ctx context.Context, machineScope *scope.MachineScope, cloneUnnam
 				machineScope.Info("stopping vm before deleting it", "vmID", vmID)
 				return false, nil
 			}
+			// The next reconcile deletes the VM once its disk images are gone.
+			if errors.Is(err, goproxmox.ErrVMImagesRemain) {
+				machineScope.Info("removing the disk images of the vm before deleting it", "vmID", vmID, "reason", err.Error())
+				return false, nil
+			}
 		}
 	}
 	if err != nil {
