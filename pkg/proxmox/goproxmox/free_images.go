@@ -31,8 +31,8 @@ import (
 )
 
 // ErrVMImagesRemain is returned by DeleteVM when a disk image of the VM may
-// remain after its pass of removals: see freeVMImages. A later call tries
-// again.
+// remain after its pass of removals (see freeVMImages), or when the pass
+// cannot start yet (see imagesGoBeforeDestroy). A later call tries again.
 var ErrVMImagesRemain = errors.New("disk images of the VM remain before its deletion")
 
 var (

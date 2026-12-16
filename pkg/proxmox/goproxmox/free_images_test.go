@@ -134,6 +134,11 @@ func noAnswer() httpmock.Responder {
 	return httpmock.NewStringResponder(596, "").Once()
 }
 
+// refused is PVE's answer to a request the token may not make.
+func refused() httpmock.Responder {
+	return httpmock.NewJsonResponderOrPanic(http.StatusForbidden, map[string]any{"data": nil}).Once()
+}
+
 func calls() map[string]int {
 	return httpmock.GetCallCountInfo()
 }
@@ -352,11 +357,8 @@ func TestDeleteVM_KeepsTheImagesForTheDestroyWherePVEMightRefuseIt(t *testing.T)
 		{name: "replicated", replications: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{
 			map[string]any{"id": "105-0", "guest": 105, "target": "test2"},
 		}})},
-		{name: "replication jobs not listed", replications: noAnswer()},
-		{name: "a task of the VM running", active: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{
-			map[string]any{"upid": "UPID:test:000D6BDB:041E0A56:654A5A1F:qmclone:105:root@pam:", "id": "105", "type": "qmclone"},
-		}})},
-		{name: "the VM's tasks not listed", active: noAnswer()},
+		{name: "replication jobs refused", replications: refused()},
+		{name: "the VM's tasks refused", active: refused()},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -375,6 +377,40 @@ func TestDeleteVM_KeepsTheImagesForTheDestroyWherePVEMightRefuseIt(t *testing.T)
 			require.NoError(t, err)
 			require.Zero(t, calls()[freeListing])
 			require.Equal(t, 1, calls()[freeDestroy])
+		})
+	}
+}
+
+func TestDeleteVM_WaitsWhileATaskOfTheVMRunsOrAListingGetsNoAnswer(t *testing.T) {
+	tests := []struct {
+		name         string
+		replications httpmock.Responder
+		active       httpmock.Responder
+	}{
+		{name: "its stop still running", active: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{
+			map[string]any{"upid": "UPID:test:002E25C8:028BDF53:6B219167:qmstop:105:root@pam:", "id": "105", "type": "qmstop"},
+		}})},
+		{name: "a clone of it running", active: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{
+			map[string]any{"upid": "UPID:test:000D6BDB:041E0A56:654A5A1F:qmclone:105:root@pam:", "id": "105", "type": "qmclone"},
+		}})},
+		{name: "the VM's tasks not listed", active: noAnswer()},
+		{name: "replication jobs not listed", replications: noAnswer()},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client := freeTestVM(t, freeTestConfig(), nil)
+			httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/storage/nfs/content`, listed(freeDisk))
+			if test.replications != nil {
+				httpmock.RegisterResponder(http.MethodGet, `=~/cluster/replication`, test.replications)
+			}
+			if test.active != nil {
+				httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks\?`, test.active)
+			}
+
+			_, err := client.DeleteVM(context.Background(), "test", 105)
+			require.ErrorIs(t, err, ErrVMImagesRemain)
+			require.Zero(t, calls()[freeListing])
+			require.Zero(t, calls()[freeDestroy], "the VM is destroyed while its images could not go first")
 		})
 	}
 }

@@ -272,7 +272,11 @@ func (c *APIClient) DeleteVM(ctx context.Context, nodeName string, vmID int64) (
 
 	// The destroy leaves a disk image behind when its storage's lock times
 	// out, so the images go first: see freeVMImages.
-	if c.imagesGoBeforeDestroy(ctx, vm) {
+	goFirst, err := c.imagesGoBeforeDestroy(ctx, vm)
+	if err != nil {
+		return nil, err
+	}
+	if goFirst {
 		if err := c.freeVMImages(ctx, vm); err != nil {
 			if errors.Is(err, ErrVMImagesRemain) {
 				return nil, err
@@ -293,34 +297,47 @@ func (c *APIClient) DeleteVM(ctx context.Context, nodeName string, vmID int64) (
 
 // imagesGoBeforeDestroy reports whether DeleteVM removes the stopped VM's
 // disk images before it destroys the VM. The images stay for the destroy, as
-// before, wherever PVE might refuse the destroy or still use them: a
+// before, wherever PVE might still use them or refuses the destroy: a
 // template, whose images may back linked clones; a protected or locked VM; an
-// HA-managed or replicated one, which PVE destroys only with purge; a VM with
-// a task running, such as a clone of it, which holds its config's lock
-// without setting the lock property; and whenever any of these cannot be read.
-func (c *APIClient) imagesGoBeforeDestroy(ctx context.Context, vm *proxmox.VirtualMachine) bool {
+// HA-managed or replicated one, which PVE destroys only with purge, which
+// DeleteVM does not send. They stay for it too when PVE
+// refuses to list the VM's tasks or the replication jobs.
+//
+// It returns ErrVMImagesRemain, and the VM is not destroyed yet, while a task
+// of the VM runs, such as the stop DeleteVM sent, which can still run after
+// the VM shows stopped, or a clone of it, which holds its config's lock
+// without setting the lock property; and when either listing gets no answer
+// (gotNoAnswer). A destroy then would leave an image behind on a lock
+// timeout, as one that runs beside the VM's stop did.
+func (c *APIClient) imagesGoBeforeDestroy(ctx context.Context, vm *proxmox.VirtualMachine) (bool, error) {
 	config := vm.VirtualMachineConfig
 	if config == nil || bool(config.Template) || bool(config.Protection) || config.Lock != "" || vm.HA.Managed != 0 {
-		return false
+		return false, nil
 	}
 
-	if busy, err := c.HasActiveTask(ctx, vm); err != nil || busy {
-		reason := "a task of the vm is running"
-		if err != nil {
-			reason = err.Error()
+	leaveToDestroy := func(err error) (bool, error) {
+		if gotNoAnswer(err) {
+			return false, fmt.Errorf("%w: %w", ErrVMImagesRemain, err)
 		}
-		c.logger.Info("leaving the removal of the vm's disk images to its destroy", "vmID", vm.VMID, "reason", reason)
-		return false
+		c.logger.Info("leaving the removal of the vm's disk images to its destroy", "vmID", vm.VMID, "reason", err.Error())
+		return false, nil
+	}
+
+	busy, err := c.HasActiveTask(ctx, vm)
+	if err != nil {
+		return leaveToDestroy(err)
+	}
+	if busy {
+		return false, fmt.Errorf("%w: a task of vm %d is running", ErrVMImagesRemain, vm.VMID)
 	}
 
 	var jobs []*proxmox.ReplicationJob
 	if err := c.Get(ctx, "/cluster/replication", &jobs); err != nil {
-		c.logger.Info("leaving the removal of the vm's disk images to its destroy", "vmID", vm.VMID, "reason", err.Error())
-		return false
+		return leaveToDestroy(err)
 	}
 	return !slices.ContainsFunc(jobs, func(job *proxmox.ReplicationJob) bool {
 		return job != nil && uint64(job.Guest) == uint64(vm.VMID)
-	})
+	}), nil
 }
 
 // CheckID checks if the vmid is available on the cluster.

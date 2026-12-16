@@ -645,6 +645,10 @@ func TestProxmoxAPIClient_DeleteVM(t *testing.T) {
 			httpmock.RegisterResponder(http.MethodGet, `=~/cluster/status`,
 				newJSONResponder(200,
 					proxmox.NodeStatuses{{Name: "test"}, {Name: "test2"}}))
+			httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks\?`,
+				newJSONResponder(200, []any{}))
+			httpmock.RegisterResponder(http.MethodGet, `=~/cluster/replication`,
+				newJSONResponder(200, []any{}))
 
 			task, err := client.DeleteVM(context.Background(), test.node, test.vmID)
 
