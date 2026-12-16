@@ -295,9 +295,9 @@ destroys a stopped VM, CAPMOX therefore removes the images that the VM's
 config references and that their storage lists as the VM's, through the
 storage content API, whose task fails on a lock timeout. The machine keeps its
 finalizer while an image remains whose removal can be retried, while a task
-of the VM still runs, and while Proxmox VE does not answer a listing the
+of the VM still runs, and while Proxmox VE does not answer a request the
 removal needs. The token needs `Datastore.Allocate` on the VMs' storages for
-this; without it, or when Proxmox VE refuses a listing or a removal, the
+this; without it, or when Proxmox VE refuses a request the removal needs, the
 destroy removes the images as before. The images also stay for the destroy
 for a template and a protected, locked, HA-managed or replicated VM. A pass
 waits up to 30 seconds for its removal tasks, and the ProxmoxMachine

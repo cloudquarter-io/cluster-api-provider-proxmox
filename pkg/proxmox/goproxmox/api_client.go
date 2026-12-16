@@ -300,15 +300,15 @@ func (c *APIClient) DeleteVM(ctx context.Context, nodeName string, vmID int64) (
 // before, wherever PVE might still use them or refuses the destroy: a
 // template, whose images may back linked clones; a protected or locked VM; an
 // HA-managed or replicated one, which PVE destroys only with purge, which
-// DeleteVM does not send. They stay for it too when PVE
-// refuses to list the VM's tasks or the replication jobs.
+// DeleteVM does not send. They stay for it too when PVE refuses a request
+// this check makes.
 //
 // It returns ErrVMImagesRemain, and the VM is not destroyed yet, while a task
 // of the VM runs, such as the stop DeleteVM sent, which can still run after
 // the VM shows stopped, or a clone of it, which holds its config's lock
-// without setting the lock property; and when either listing gets no answer
-// (gotNoAnswer). A destroy then would leave an image behind on a lock
-// timeout, as one that runs beside the VM's stop did.
+// without setting the lock property; and when a request this check makes gets
+// no answer (gotNoAnswer). A destroy then would leave an image behind on a
+// lock timeout, as one that runs beside the VM's stop did.
 func (c *APIClient) imagesGoBeforeDestroy(ctx context.Context, vm *proxmox.VirtualMachine) (bool, error) {
 	config := vm.VirtualMachineConfig
 	if config == nil || bool(config.Template) || bool(config.Protection) || config.Lock != "" || vm.HA.Managed != 0 {
@@ -363,10 +363,8 @@ func (c *APIClient) GetTask(ctx context.Context, upID string) (*proxmox.Task, er
 }
 
 // vmTaskRunning reports whether a task of the VM still runs. The node's list
-// of active tasks keeps a task whose worker ended without recording it, as
-// when the pvedaemon process that forked it retires, until another task
-// starts on the node; each listed task's own status, which PVE reads from its
-// process, decides.
+// of active tasks can still hold a task that ended; each listed task's own
+// status, which PVE reads from its process, decides.
 func (c *APIClient) vmTaskRunning(ctx context.Context, vm *proxmox.VirtualMachine) (bool, error) {
 	node := (&proxmox.Node{}).New(c.Client, vm.Node)
 
