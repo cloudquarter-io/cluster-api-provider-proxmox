@@ -323,7 +323,7 @@ func (c *APIClient) imagesGoBeforeDestroy(ctx context.Context, vm *proxmox.Virtu
 		return false, nil
 	}
 
-	busy, err := c.HasActiveTask(ctx, vm)
+	busy, err := c.vmTaskRunning(ctx, vm)
 	if err != nil {
 		return leaveToDestroy(err)
 	}
@@ -360,6 +360,33 @@ func (c *APIClient) GetTask(ctx context.Context, upID string) (*proxmox.Task, er
 	}
 
 	return task, nil
+}
+
+// vmTaskRunning reports whether a task of the VM still runs. The node's list
+// of active tasks keeps a task whose worker ended without recording it, as
+// when the pvedaemon process that forked it retires, until another task
+// starts on the node; each listed task's own status, which PVE reads from its
+// process, decides.
+func (c *APIClient) vmTaskRunning(ctx context.Context, vm *proxmox.VirtualMachine) (bool, error) {
+	node := (&proxmox.Node{}).New(c.Client, vm.Node)
+
+	tasks, err := node.Tasks(ctx, &proxmox.NodeTasksOptions{Source: "active", VMID: int(vm.VMID)})
+	if err != nil {
+		return false, fmt.Errorf("cannot list active tasks for vm %d: %w", vm.VMID, err)
+	}
+	for _, listed := range tasks {
+		if listed == nil {
+			continue
+		}
+		task, err := c.GetTask(ctx, string(listed.UPID))
+		if err != nil {
+			return false, err
+		}
+		if !task.IsCompleted {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // HasActiveTask checks whether any task is still running for the VM.

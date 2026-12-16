@@ -37,6 +37,7 @@ const (
 	// A UPID is "UPID:$node:$pid:$pstart:$startime:$dtype:$id:$user:".
 	freeImgdelUPID  = "UPID:test:000D6BDA:041E0A54:654A5A1D:imgdel:105@nfs:root@pam:"
 	freeDestroyUPID = "UPID:test:000D6BDA:041E0A55:654A5A1E:qmdestroy:105:root@pam:"
+	freeStopUPID    = "UPID:test:002E25C8:028BDF53:6B219167:qmstop:105:root@pam:"
 
 	freeListing   = "GET =~/nodes/test/storage/nfs/content"
 	freeRemove    = "DELETE =~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-disk-0.qcow2"
@@ -381,19 +382,35 @@ func TestDeleteVM_KeepsTheImagesForTheDestroyWherePVEMightRefuseIt(t *testing.T)
 	}
 }
 
+// activeStop lists the VM's stop among the node's active tasks.
+func activeStop() httpmock.Responder {
+	return httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{
+		map[string]any{"upid": freeStopUPID, "id": "105", "type": "qmstop"},
+	}})
+}
+
+// stopStatus answers the status of the VM's stop.
+func stopStatus(status string) httpmock.Responder {
+	return httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": map[string]any{
+		"upid": freeStopUPID, "node": "test", "status": status, "exitstatus": "OK",
+	}})
+}
+
 func TestDeleteVM_WaitsWhileATaskOfTheVMRunsOrAListingGetsNoAnswer(t *testing.T) {
 	tests := []struct {
 		name         string
 		replications httpmock.Responder
 		active       httpmock.Responder
+		status       httpmock.Responder
 	}{
-		{name: "its stop still running", active: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{
-			map[string]any{"upid": "UPID:test:002E25C8:028BDF53:6B219167:qmstop:105:root@pam:", "id": "105", "type": "qmstop"},
-		}})},
+		{name: "its stop still running", active: activeStop(), status: stopStatus("running")},
 		{name: "a clone of it running", active: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": []any{
 			map[string]any{"upid": "UPID:test:000D6BDB:041E0A56:654A5A1F:qmclone:105:root@pam:", "id": "105", "type": "qmclone"},
+		}}), status: httpmock.NewJsonResponderOrPanic(200, map[string]any{"data": map[string]any{
+			"upid": "UPID:test:000D6BDB:041E0A56:654A5A1F:qmclone:105:root@pam:", "node": "test", "status": "running",
 		}})},
 		{name: "the VM's tasks not listed", active: noAnswer()},
+		{name: "a listed task's status not read", active: activeStop(), status: noAnswer()},
 		{name: "replication jobs not listed", replications: noAnswer()},
 	}
 	for _, test := range tests {
@@ -406,6 +423,9 @@ func TestDeleteVM_WaitsWhileATaskOfTheVMRunsOrAListingGetsNoAnswer(t *testing.T)
 			if test.active != nil {
 				httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks\?`, test.active)
 			}
+			if test.status != nil {
+				httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks/UPID.+/status`, test.status)
+			}
 
 			_, err := client.DeleteVM(context.Background(), "test", 105)
 			require.ErrorIs(t, err, ErrVMImagesRemain)
@@ -413,6 +433,20 @@ func TestDeleteVM_WaitsWhileATaskOfTheVMRunsOrAListingGetsNoAnswer(t *testing.T)
 			require.Zero(t, calls()[freeDestroy], "the VM is destroyed while its images could not go first")
 		})
 	}
+}
+
+func TestDeleteVM_FreesTheImagesPastAListedTaskThatEnded(t *testing.T) {
+	client := freeTestVM(t, freeTestConfig(), nil)
+	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks\?`, activeStop())
+	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks/UPID.+qmstop.+/status`, stopStatus("stopped"))
+	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/storage/nfs/content`, listed(freeDisk).Then(listed()))
+	httpmock.RegisterResponder(http.MethodDelete, `=~/nodes/test/storage/nfs/content/nfs:105%2Fvm-105-disk-0.qcow2`, removalTask())
+	httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks/.+imgdel.+/status`, taskStopped("OK"))
+
+	_, err := client.DeleteVM(context.Background(), "test", 105)
+	require.NoError(t, err)
+	require.Equal(t, 1, calls()[freeRemove])
+	require.Equal(t, 1, calls()[freeDestroy])
 }
 
 func TestDeleteVM_WaitsForARetryableRemovalBesideAFinalOne(t *testing.T) {
