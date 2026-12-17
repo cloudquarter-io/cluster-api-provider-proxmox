@@ -387,16 +387,10 @@ func (c *APIClient) vmTaskRunning(ctx context.Context, vm *proxmox.VirtualMachin
 	return false, nil
 }
 
-// HasActiveTask checks whether any task is still running for the VM.
+// HasActiveTask checks whether any task is still running for the VM, as
+// vmTaskRunning decides it.
 func (c *APIClient) HasActiveTask(ctx context.Context, vm *proxmox.VirtualMachine) (bool, error) {
-	node := (&proxmox.Node{}).New(c.Client, vm.Node)
-
-	tasks, err := node.Tasks(ctx, &proxmox.NodeTasksOptions{Source: "active", VMID: int(vm.VMID)})
-	if err != nil {
-		return false, fmt.Errorf("cannot list active tasks for vm %d: %w", vm.VMID, err)
-	}
-
-	return len(tasks) > 0, nil
+	return c.vmTaskRunning(ctx, vm)
 }
 
 // GetReservableMemoryBytes returns the memory that can be reserved by a new VM, in bytes.

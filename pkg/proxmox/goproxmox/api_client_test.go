@@ -702,16 +702,25 @@ func TestProxmoxAPIClient_GetTask(t *testing.T) {
 
 func TestProxmoxAPIClient_HasActiveTask(t *testing.T) {
 	upid := "UPID:test:000D6BDA:041E0A54:654A5A1D:resize:101:root@pam:"
+	listed := []*proxmox.Task{{UPID: proxmox.UPID(upid)}}
+	taskStatus := func(status string) httpmock.Responder {
+		return newJSONResponder(200, map[string]any{"upid": upid, "node": "test", "status": status})
+	}
 	tests := []struct {
-		name   string
-		status int
-		tasks  []*proxmox.Task
-		active bool
-		err    string
+		name       string
+		status     int
+		tasks      []*proxmox.Task
+		taskStatus httpmock.Responder
+		active     bool
+		err        string
 	}{
-		{name: "active", status: 200, tasks: []*proxmox.Task{{UPID: proxmox.UPID(upid)}}, active: true},
+		{name: "listed and running", status: 200, tasks: listed, taskStatus: taskStatus("running"), active: true},
+		// The node's list can keep a task that ended: its own status decides.
+		{name: "listed but ended", status: 200, tasks: listed, taskStatus: taskStatus("stopped"), active: false},
 		{name: "none", status: 200, tasks: []*proxmox.Task{}, active: false},
 		{name: "list fails", status: 501, err: "cannot list active tasks for vm 101: 501 Not Implemented"},
+		{name: "status fails", status: 200, tasks: listed, taskStatus: newJSONResponder(501, nil),
+			err: "cannot get task with UPID " + upid + ": 501 Not Implemented"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -719,6 +728,9 @@ func TestProxmoxAPIClient_HasActiveTask(t *testing.T) {
 
 			httpmock.RegisterResponderWithQuery(http.MethodGet, testBaseURL+"api2/json/nodes/test/tasks", "source=active&vmid=101",
 				newJSONResponder(test.status, test.tasks))
+			if test.taskStatus != nil {
+				httpmock.RegisterResponder(http.MethodGet, `=~/nodes/test/tasks/UPID.+/status`, test.taskStatus)
+			}
 
 			active, err := client.HasActiveTask(context.Background(), &proxmox.VirtualMachine{Node: "test", VMID: 101})
 			if test.err != "" {
