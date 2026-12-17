@@ -236,7 +236,7 @@ func setupProxmoxClient(ctx context.Context, logger logr.Logger) (capmox.Client,
 		},
 	}
 
-	httpClient := &http.Client{Transport: tr}
+	httpClient := goproxmox.NewHTTPClient(tr)
 	return goproxmox.NewAPIClient(ctx, logger, ProxmoxURL,
 		proxmox.WithHTTPClient(httpClient),
 		proxmox.WithAPIToken(ProxmoxTokenID, ProxmoxSecret),
@@ -290,6 +290,8 @@ func initFlagsAndEnv(fs *pflag.FlagSet) {
 		"New VMs a ProxmoxMachine clones after a provisioning failure a new VM can fix; 0 makes every failure final")
 	fs.DurationVar(&reprovision.Backoff, "provision-retry-backoff", 30*time.Second,
 		"Wait before the first new VM of a ProxmoxMachine; it doubles for each later one (duration string)")
+	fs.DurationVar(&goproxmox.RequestTimeout, "proxmox-request-timeout", goproxmox.RequestTimeout,
+		"Time a request to Proxmox may take until its answer is read; the reconcile that sent it then fails and is retried. 0 sets no limit (duration string)")
 
 	flags.AddManagerOptions(fs, &managerOptions)
 
