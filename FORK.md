@@ -33,7 +33,8 @@ additive and contributable upstream.
   ProxmoxMachine, up to `--provision-retry-limit`. See
   `docs/advanced-setups.md`, "Retrying a failed provisioning".
 - Each request to Proxmox is bounded in time by `--proxmox-request-timeout`
-  (2 minutes unless set; 0 sets no bound), so a request Proxmox never
+  (`CAPMOX_PROXMOX_REQUEST_TIMEOUT`, 2 minutes unless set; 0 or less sets no
+  bound), so a request Proxmox never
   answers fails its reconcile instead of holding it.
 - A running VM is stopped before it is deleted.
 - A deleted VM's disk images are removed through the storage content API

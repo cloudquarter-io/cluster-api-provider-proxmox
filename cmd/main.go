@@ -291,7 +291,7 @@ func initFlagsAndEnv(fs *pflag.FlagSet) {
 	fs.DurationVar(&reprovision.Backoff, "provision-retry-backoff", 30*time.Second,
 		"Wait before the first new VM of a ProxmoxMachine; it doubles for each later one (duration string)")
 	fs.DurationVar(&goproxmox.RequestTimeout, "proxmox-request-timeout", goproxmox.RequestTimeout,
-		"Time a request to Proxmox may take until its answer is read; the reconcile that sent it then fails and is retried. 0 sets no limit (duration string)")
+		"Time a request to Proxmox may take until its answer is read; the reconcile that sent it then fails and is retried. 0 or less sets no limit (duration string)")
 
 	flags.AddManagerOptions(fs, &managerOptions)
 

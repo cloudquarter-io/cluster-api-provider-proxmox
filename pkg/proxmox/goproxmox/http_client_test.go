@@ -73,6 +73,44 @@ func TestNewHTTPClient_ARequestProxmoxNeverAnswersTimesOut(t *testing.T) {
 	}
 }
 
+// An answer whose body the time limit cuts off reads as no answer, as one
+// that never came does: a delete then leaves the VM's images to a later pass
+// instead of taking the cut for PVE's refusal.
+func TestNewHTTPClient_AnAnswerCutOffByTheLimitIsNoAnswer(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"data":{"version":`))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+
+	was := RequestTimeout
+	RequestTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { RequestTimeout = was })
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := NewAPIClient(context.Background(), logr.Discard(), server.URL,
+			proxmox.WithHTTPClient(NewHTTPClient(http.DefaultTransport)))
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		require.True(t, gotNoAnswer(err), "a body cut off by the limit must read as no answer, got %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("a stalled body is still being read: it is not bounded")
+	}
+}
+
 func TestNewHTTPClient_ZeroSetsNoBound(t *testing.T) {
 	was := RequestTimeout
 	RequestTimeout = 0
