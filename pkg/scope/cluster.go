@@ -255,7 +255,7 @@ func (s *ClusterScope) newProxmoxClient(ctx context.Context, credentialsRef *cor
 		},
 	}
 
-	httpClient := &http.Client{Transport: tr}
+	httpClient := goproxmox.NewHTTPClient(tr)
 	return goproxmox.NewAPIClient(ctx, *s.Logger, url,
 		proxmox.WithHTTPClient(httpClient),
 		proxmox.WithAPIToken(token, tokenSecret),

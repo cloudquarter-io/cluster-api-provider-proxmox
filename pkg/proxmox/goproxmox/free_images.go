@@ -265,13 +265,14 @@ func isGone(err error) bool {
 }
 
 // gotNoAnswer reports whether a request got no answer from a PVE node: no
-// HTTP response at all, or a response that is not PVE's. go-proxmox returns
-// PVE's own errors (400, 401, 403, 500, 501) as errors; any other status
-// reaches its JSON decoding. pveproxy answers 595, 596 or 597 with an empty
-// body when it cannot reach a node, and a proxy in front of PVE 502, 503 or
-// 504 with an HTML one, neither of which decodes.
+// HTTP response at all, one cut off by its time limit, or a response that is
+// not PVE's. go-proxmox returns PVE's own errors (400, 401, 403, 500, 501) as
+// errors; any other status reaches its JSON decoding. pveproxy answers 595,
+// 596 or 597 with an empty body when it cannot reach a node, and a proxy in
+// front of PVE 502, 503 or 504 with an HTML one, neither of which decodes. A
+// body the time limit cuts off is no *url.Error but is DeadlineExceeded.
 func gotNoAnswer(err error) bool {
 	var urlErr *url.Error
 	var syntaxErr *json.SyntaxError
-	return errors.As(err, &urlErr) || errors.As(err, &syntaxErr)
+	return errors.As(err, &urlErr) || errors.As(err, &syntaxErr) || errors.Is(err, context.DeadlineExceeded)
 }

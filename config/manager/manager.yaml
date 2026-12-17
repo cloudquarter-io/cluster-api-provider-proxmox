@@ -51,6 +51,7 @@ spec:
         - "--machine-location-resync=${CAPMOX_MACHINE_LOCATION_RESYNC:=60s}"
         - "--provision-retry-limit=${CAPMOX_PROVISION_RETRY_LIMIT:=3}"
         - "--provision-retry-backoff=${CAPMOX_PROVISION_RETRY_BACKOFF:=30s}"
+        - "--proxmox-request-timeout=${CAPMOX_PROXMOX_REQUEST_TIMEOUT:=2m}"
         image: controller:latest
         name: manager
         securityContext:
